@@ -1,5 +1,7 @@
 # The bridge in Claude Code, wire by wire
 
+> Captured with 0.1.0, before the token. With 0.2.0 the bridge requires a bearer token: add the `headers` line it prints on startup to the client block shown here, as described in the [README](../README.md).
+
 A real Claude Code run against the bridge, with every HTTP exchange captured by a
 logging reverse proxy sitting between the client and the bridge. Nothing is
 reconstructed: what follows is the content of `trace.jsonl`, abridged only where

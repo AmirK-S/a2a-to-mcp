@@ -1,5 +1,7 @@
 # Real usage
 
+> Captured with 0.1.0, before the token. With 0.2.0 the bridge requires a bearer token: add the `headers` line it prints on startup to the client block shown here, as described in the [README](../README.md).
+
 The bridge has been run against a public A2A agent that nobody here controls.
 This page records that run: what was asked, what came back, what broke.
 
