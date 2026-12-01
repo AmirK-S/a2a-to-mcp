@@ -43,9 +43,7 @@ Run it:
 node dist/cli.js --config agents.json
 ```
 
-The bridge listens on `http://127.0.0.1:8931/mcp`. Only loopback hosts are accepted in the `Host` and `Origin` headers unless `allowedHosts` is set in the configuration. There is no authentication in this version, on either side.
-
-Task handles, context handles, MCP task ids and the multi-round-trip `requestState` belong to the caller that received them, identified by its `Authorization` header (the bridge stores a SHA-256 hash of the header value and does not verify the credential). A handle presented under another `Authorization` value, or under none, is answered as unknown. Callers that send no `Authorization` header cannot be told apart: they share their handles, so a bridge reached by several clients needs each of them to send its own credential, for example through a gateway in front of it. A client whose token changes mid-task loses access to the handles minted under the old value.
+The bridge listens on `http://127.0.0.1:8931/mcp` and prints the `.mcp.json` block to paste into a client. Every request must carry `Authorization: Bearer <token>`, or it is answered 401. Without other instructions the bridge generates a token at startup and writes it in that block; a generated token changes at every start. To keep one, set it in `A2A_TO_MCP_TOKEN` (or pass `--token`, which shows in the process list). Only loopback hosts are accepted in the `Host` and `Origin` headers unless `allowedHosts` is set in the configuration. Read [Security](#security) before connecting more than one client.
 
 ### Claude Code
 
@@ -56,7 +54,8 @@ Add to `.mcp.json` at the root of the project, which is the block the bridge pri
   "mcpServers": {
     "a2a-to-mcp": {
       "type": "http",
-      "url": "http://127.0.0.1:8931/mcp"
+      "url": "http://127.0.0.1:8931/mcp",
+      "headers": { "Authorization": "Bearer <token printed by the bridge>" }
     }
   }
 }
@@ -71,12 +70,37 @@ Add to `.cursor/mcp.json`:
 ```json
 {
   "mcpServers": {
-    "a2a": { "url": "http://localhost:8931/mcp" }
+    "a2a": {
+      "url": "http://localhost:8931/mcp",
+      "headers": { "Authorization": "Bearer <token printed by the bridge>" }
+    }
   }
 }
 ```
 
 Cursor speaks `2025-11-25` and is served through `initialize` on the same endpoint.
+
+## Security
+
+What a default start protects, and what it does not. The bridge has no user accounts: it compares tokens, it does not verify identities.
+
+Enforced:
+
+- Started from the command line, the bridge answers 401 to any request that does not carry `Authorization: Bearer <token>`, with a token generated at startup or given by `A2A_TO_MCP_TOKEN` or `--token`. `--token` can be repeated to give each client its own token. Tokens are compared in constant time.
+- An `Authorization` header that carries no credential, empty or a scheme alone such as `Bearer` (what `Bearer ${TOKEN}` becomes when the variable is unset), is answered 401 in every mode.
+- Task handles, context handles, MCP task ids and the multi-round-trip `requestState` belong to the caller that received them, identified by a SHA-256 hash of its `Authorization` header value. A handle presented under another value is answered as unknown, whether or not it has expired.
+- `Host` and `Origin` must be a loopback name or listed in `allowedHosts`, against DNS rebinding from a browser.
+
+Not protected:
+
+- Clients that share a token share their handles. Every client you paste the generated block into is one owner: the token keeps other processes and other machines out, not your own clients apart. Give each client its own `--token` for that.
+- A weak token is a weak lock. The bridge accepts any token you give it, `dev-token` included. Keep the generated one, or use at least 32 random bytes (`openssl rand -hex 32`).
+- A token that leaks together with a handle, in the same log or transcript, gives both. A client that a prompt injection steers acts under its own token, and the binding cannot tell.
+- Behind a gateway, the gateway must send a distinct and stable `Authorization` value per user, each listed with `--token`. A gateway that sends one service key for all its users, or passes the user in another header such as `X-Forwarded-User`, makes all of them one owner: they can read, answer and cancel each other's tasks.
+- The A2A agent is a second door. The bridge calls it without any per-client identity, so whoever reaches the agent directly can list, read and cancel every task, those opened through the bridge included, unless the agent protects them itself. Keep the agent reachable by the bridge only.
+- A client whose `Authorization` value changes, a new token or the same token with another scheme casing, loses the handles it received under the old value.
+- `--insecure-no-auth` serves without any token and prints a warning. Clients that send no `Authorization` header are then indistinguishable and share their handles. It is refused on a host other than loopback, because there the `Host` check stops a browser, not a client that writes its own headers.
+- Embedded as a library, `createBridge` requires no token unless `bearerTokens` is passed.
 
 ## The four tools
 
@@ -95,6 +119,7 @@ The argument that carries the message is `text`. A complete `tools/call` on the 
 
 ```sh
 curl -sS http://127.0.0.1:8931/mcp \
+  -H "Authorization: Bearer $A2A_TO_MCP_TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -H 'MCP-Protocol-Version: 2026-07-28' \
@@ -182,7 +207,7 @@ Not carried, by design: push notifications (no webhook in MCP), agent card signa
 
 Read the score with its cause: on the `2026-07-28` run, 32 of the 37 scored scenarios have at least one check that is not green, 29 with a failure and 3 with warnings only. Nineteen call tool names written into the suite, and 13 exercise prompts, resources or completions, which a bridge to A2A agents does not declare; `logging` is not among them, it is only scored on `2025-11-25`. The suite counts both families as failures on purpose, and points at the expected-failures baseline as the answer ([`modelcontextprotocol/conformance#248`](https://github.com/modelcontextprotocol/conformance/issues/248)). The run records 67 failing checks and 5 warnings in all, every one of them in the committed baseline with its reason; the suite exits 0 on both revisions, and the protocol checks that apply to a bridge are green: wire schema, `server/discover`, the match between the capabilities announced and the handlers mounted, the `subscriptions/listen` acknowledgement, SEP-2243 headers, DNS rebinding protection. The numbers are in [`conformance/REPORT.md`](conformance/REPORT.md), regenerated by the command below.
 
-`npm run conformance` replays the official suite, `@modelcontextprotocol/conformance` at `0.2.0-alpha.11`, for `2026-07-28` and `2025-11-25`, with a baseline of expected failures where every line carries its reason. The report is in [`conformance/REPORT.md`](conformance/REPORT.md).
+`npm run conformance` replays the official suite, `@modelcontextprotocol/conformance` at `0.2.0-alpha.11`, for `2026-07-28` and `2025-11-25`, with a baseline of expected failures where every line carries its reason. The report is in [`conformance/REPORT.md`](conformance/REPORT.md). The bridge runs with `--insecure-no-auth` for it, because that version of the suite cannot send an `Authorization` header and has no authorization scenario; the token check is covered by `test/integration/credential-gate.test.ts` and `test/integration/cli.test.ts`.
 
 What the suite proves: every message the bridge emits validates against the schema of its revision (`wire-schema-valid` on both wires), `server/discover` and the stateless wire behave, header validation of SEP-2243 is enforced, DNS rebinding protection is on. What it cannot measure: the scenarios that call the suite's own fixture tools by name, and the `tasks-*` scenarios, which a bridge to real agents cannot satisfy without pretending to be the fixture. The tasks extension is instead covered check by check in `test/integration/tasks-extension.test.ts`, written against the wire.
 
