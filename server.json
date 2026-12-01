@@ -3,7 +3,7 @@
   "name": "io.github.AmirK-S/a2a-to-mcp",
   "title": "A2A to MCP bridge",
   "description": "A2A v1.0.1 agents as MCP 2026-07-28 tools, with the tasks extension",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "repository": {
     "url": "https://github.com/AmirK-S/a2a-to-mcp",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "npm",
       "identifier": "a2a-to-mcp",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "transport": {
         "type": "streamable-http",
         "url": "http://localhost:{--port}/mcp"

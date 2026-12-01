@@ -1,6 +1,6 @@
 {
   "name": "a2a-to-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Expose A2A v1.0.1 agents as MCP tools on a stateless MCP 2026-07-28 server, with the io.modelcontextprotocol/tasks extension",
   "mcpName": "io.github.AmirK-S/a2a-to-mcp",
   "license": "Apache-2.0",
