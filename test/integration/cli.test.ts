@@ -173,6 +173,21 @@ describe("a token the user brings", () => {
     expect(spaced.code).toBe(1);
     expect(spaced.stderr).toMatch(/--token/);
   });
+
+  it("does not echo the value of an invalid --token", async () => {
+    const secret = "secret avec espace";
+    const refused = await refuse(["--token", secret]);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toMatch(/--token is not a usable bearer token/);
+    expect(refused.stderr).not.toContain("secret");
+  });
+
+  it("says why a --token value that starts with a dash is refused", async () => {
+    const refused = await refuse(["--token", "-abc"]);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("A2A_TO_MCP_TOKEN");
+    expect(refused.stderr).not.toContain("-abc");
+  });
 });
 
 describe("--insecure-no-auth: the explicit opt-out", () => {

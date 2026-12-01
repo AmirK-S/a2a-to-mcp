@@ -76,6 +76,9 @@ export function parseArguments(argv: readonly string[]): CliArguments {
         index += 1;
         break;
       case "--token":
+        if (argv[index + 1]?.startsWith("-")) {
+          throw new Error(`--token cannot take a value that starts with "-". Give such a token through ${TOKEN_ENV}.`);
+        }
         tokens.push(requireValue(argv, index, flag));
         index += 1;
         break;
@@ -119,7 +122,7 @@ function resolveAuth(
   }
   for (const token of args.tokens) {
     if (!BEARER_TOKEN.test(token)) {
-      throw new Error(`--token ${JSON.stringify(token)} is not a usable bearer token (letters, digits and -._~+/= only).`);
+      throw new Error(`--token is not a usable bearer token (letters, digits and -._~+/= only).`);
     }
   }
   if (fromEnv !== undefined && !BEARER_TOKEN.test(fromEnv)) {
