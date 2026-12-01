@@ -6,7 +6,25 @@
  * time, and answers an explicit error once the handle has expired, as MCP
  * 2026-07-28 asks of stateful tools.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+
+/** Owner of every handle minted for a caller that sent no Authorization header. */
+export const ANONYMOUS_CALLER = "anonymous";
+
+/**
+ * Who a request comes from, for the purpose of handle ownership: a hash of
+ * its Authorization header, or ANONYMOUS_CALLER when it carries none. The
+ * bridge does not verify the credential; it only refuses a handle presented
+ * under a credential other than the one it was minted for. Callers that send
+ * no credential cannot be told apart and share one owner.
+ */
+export function callerOf(headers: Headers | undefined): string {
+  const credential = headers?.get("authorization");
+  if (credential === null || credential === undefined || credential === "") {
+    return ANONYMOUS_CALLER;
+  }
+  return `sha256:${createHash("sha256").update(credential).digest("hex")}`;
+}
 
 /** Raised when a handle was never minted, or was deleted. */
 export class UnknownHandleError extends Error {
@@ -100,10 +118,14 @@ export class HandleTable<T> {
     return this.#insert(value, key);
   }
 
-  /** Resolves a handle to its value. Does not extend the lifetime. */
-  resolve(handle: string): T {
+  /**
+   * Resolves a handle to its value. Does not extend the lifetime. A value the
+   * accept predicate refuses is reported as unknown, before any expiry check,
+   * so a refused caller cannot tell a live handle from an expired one.
+   */
+  resolve(handle: string, accept?: (value: T) => boolean): T {
     const entry = this.#entries.get(handle);
-    if (entry === undefined) {
+    if (entry === undefined || (accept !== undefined && !accept(entry.value))) {
       throw new UnknownHandleError(handle);
     }
     if (this.#isExpired(entry)) {

@@ -123,13 +123,13 @@ export class TasksService {
    * in the background. An agent that does not stream is asked to return as
    * soon as the task exists, and every later state comes from GetTask.
    */
-  async createTask(alias: string, input: SendMessageInput): Promise<CreateTaskOutcome> {
+  async createTask(owner: string, alias: string, input: SendMessageInput): Promise<CreateTaskOutcome> {
     if (!(await this.#agents.supportsStreaming(alias))) {
       const answered = await this.#agents.sendMessage(alias, input, { returnImmediately: true });
       if (!isTask(answered)) {
         return { kind: "synchronous", result: answered };
       }
-      return { kind: "task", result: this.#createTaskResult(this.#register(alias, answered)) };
+      return { kind: "task", result: this.#createTaskResult(this.#register(owner, alias, answered)) };
     }
 
     const stream = await this.#agents.sendMessageStream(alias, input);
@@ -160,7 +160,7 @@ export class TasksService {
       }
     }
 
-    const record = this.#register(alias, seed);
+    const record = this.#register(owner, alias, seed);
     record.streaming = true;
     // Not awaited on purpose: the client is answered now, and the stream
     // keeps writing into the record until it closes.
@@ -173,10 +173,11 @@ export class TasksService {
     method: TasksMethod,
     params: unknown,
     capabilities: ClientCapabilitiesView | undefined,
+    owner: string,
   ): Promise<Record<string, unknown>> {
     this.assertExtensionDeclared(capabilities);
     const taskId = readTaskId(params);
-    const record = this.#resolve(taskId);
+    const record = this.#resolve(taskId, owner);
 
     switch (method) {
       case "tasks/get":
@@ -347,10 +348,10 @@ export class TasksService {
   }
 
   /** Files an A2A task under a tk_ handle, minting its cx_ handle too. */
-  #register(alias: string, task: Task): TaskRecord {
-    this.#handles.mintContext(alias, task.contextId);
-    const handle = this.#handles.tasks.mintFor(alias, task, isTerminalA2AState(stateOf(task)));
-    return this.#handles.tasks.resolve(handle);
+  #register(owner: string, alias: string, task: Task): TaskRecord {
+    this.#handles.mintContext(owner, alias, task.contextId);
+    const handle = this.#handles.tasks.mintFor(owner, alias, task, isTerminalA2AState(stateOf(task)));
+    return this.#handles.tasks.resolve(handle, owner);
   }
 
   /** Reads the rest of a stream into the record, long after the answer. */
@@ -410,7 +411,7 @@ export class TasksService {
       return held;
     }
     const built: Record<string, unknown> = {
-      ...(taskEnvelope(this.#handles, record.alias, record.snapshot) as unknown as Record<
+      ...(taskEnvelope(this.#handles, record.owner, record.alias, record.snapshot) as unknown as Record<
         string,
         unknown
       >),
@@ -441,9 +442,9 @@ export class TasksService {
     };
   }
 
-  #resolve(taskId: string): TaskRecord {
+  #resolve(taskId: string, owner: string): TaskRecord {
     try {
-      return this.#handles.tasks.resolve(taskId);
+      return this.#handles.tasks.resolve(taskId, owner);
     } catch (error) {
       if (error instanceof UnknownHandleError) {
         throw new ProtocolError(

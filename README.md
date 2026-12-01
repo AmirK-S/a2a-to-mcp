@@ -45,6 +45,8 @@ node dist/cli.js --config agents.json
 
 The bridge listens on `http://127.0.0.1:8931/mcp`. Only loopback hosts are accepted in the `Host` and `Origin` headers unless `allowedHosts` is set in the configuration. There is no authentication in this version, on either side.
 
+Task handles, context handles, MCP task ids and the multi-round-trip `requestState` belong to the caller that received them, identified by its `Authorization` header (the bridge stores a SHA-256 hash of the header value and does not verify the credential). A handle presented under another `Authorization` value, or under none, is answered as unknown. Callers that send no `Authorization` header cannot be told apart: they share their handles, so a bridge reached by several clients needs each of them to send its own credential, for example through a gateway in front of it. A client whose token changes mid-task loses access to the handles minted under the old value.
+
 ### Claude Code
 
 Add to `.mcp.json` at the root of the project, which is the block the bridge prints on startup:

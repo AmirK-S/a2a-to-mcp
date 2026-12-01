@@ -31,6 +31,8 @@ export interface BridgeTaskError {
 export interface TaskRecord {
   /** The tk_ handle this record is filed under. */
   handle: string;
+  /** The caller the handle was minted for (see callerOf). */
+  owner: string;
   /** Alias of the A2A agent running the task. */
   alias: string;
   /** Identifier of the task on the A2A side. */
@@ -62,7 +64,7 @@ export interface TaskStoreOptions {
 
 export class TaskStore {
   readonly #table: HandleTable<TaskRecord>;
-  /** Idempotency index: `alias:a2aTaskId` to the handle minted for it. */
+  /** Idempotency index: `owner`, `alias:a2aTaskId` to the handle minted for it. */
   readonly #byKey = new Map<string, string>();
   readonly #now: () => number;
 
@@ -84,8 +86,8 @@ export class TaskStore {
    * settled on: the extension requires tasks/get to answer identically once
    * the task is finished.
    */
-  mintFor(alias: string, task: Task, terminal = false): string {
-    const key = `${alias}:${task.id}`;
+  mintFor(owner: string, alias: string, task: Task, terminal = false): string {
+    const key = keyOf(owner, alias, task.id);
     const stamp = this.#stamp();
     const known = this.#byKey.get(key);
     if (known !== undefined) {
@@ -106,6 +108,7 @@ export class TaskStore {
     }
     const handle = this.#table.mint({
       handle: "",
+      owner,
       alias,
       a2aTaskId: task.id,
       contextId: task.contextId,
@@ -120,9 +123,13 @@ export class TaskStore {
     return handle;
   }
 
-  /** Resolves a handle. Throws UnknownHandleError or HandleExpiredError. */
-  resolve(handle: string): TaskRecord {
-    return this.#table.resolve(handle);
+  /**
+   * Resolves a handle for a caller. Throws UnknownHandleError or
+   * HandleExpiredError; a handle minted for another caller is reported as
+   * unknown, exactly like one that was never minted.
+   */
+  resolve(handle: string, owner: string): TaskRecord {
+    return this.#table.resolve(handle, (record) => record.owner === owner);
   }
 
   /** Restarts the lifetime of a handle. */
@@ -147,7 +154,7 @@ export class TaskStore {
   delete(handle: string): boolean {
     const record = this.#peek(handle);
     if (record !== undefined) {
-      this.#byKey.delete(`${record.alias}:${record.a2aTaskId}`);
+      this.#byKey.delete(keyOf(record.owner, record.alias, record.a2aTaskId));
     }
     return this.#table.delete(handle);
   }
@@ -184,6 +191,10 @@ export class TaskStore {
   #stamp(): string {
     return new Date(this.#now()).toISOString();
   }
+}
+
+function keyOf(owner: string, alias: string, a2aTaskId: string): string {
+  return `${owner}\n${alias}:${a2aTaskId}`;
 }
 
 export { HandleExpiredError, UnknownHandleError };

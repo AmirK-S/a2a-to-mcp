@@ -58,6 +58,8 @@ export interface ToolDeps {
   handles: BridgeHandles;
   tasks: TasksService;
   mrtr: MrtrService;
+  /** Who this request comes from (callerOf): the owner of the handles it mints and resolves. */
+  caller: string;
 }
 
 /** What one tools/call says about the client and about its round. */
@@ -266,7 +268,7 @@ async function sendMessage(
     // A later round of a multi-round-trip: the arguments are the ones the
     // first round was called with, and what matters is the answer the client
     // collected and the task the verified state names.
-    return deps.mrtr.resume(alias, context.requestState, context.inputResponses);
+    return deps.mrtr.resume(deps.caller, alias, context.requestState, context.inputResponses);
   }
 
   let contextId: string | undefined;
@@ -274,7 +276,7 @@ async function sendMessage(
 
   const taskHandle = args["taskHandle"];
   if (typeof taskHandle === "string") {
-    const record = deps.handles.tasks.resolve(taskHandle);
+    const record = deps.handles.tasks.resolve(taskHandle, deps.caller);
     assertSameAgent(alias, record.alias, taskHandle);
     taskId = record.a2aTaskId;
     contextId = record.contextId;
@@ -282,7 +284,7 @@ async function sendMessage(
 
   const contextHandle = args["contextHandle"];
   if (typeof contextHandle === "string") {
-    const record = deps.handles.resolveContext(contextHandle);
+    const record = deps.handles.resolveContext(contextHandle, deps.caller);
     assertSameAgent(alias, record.alias, contextHandle);
     contextId = record.contextId;
   }
@@ -296,11 +298,11 @@ async function sendMessage(
   if (context.tasksExtension) {
     // The client can hold an MCP task, so an A2A task becomes one instead of
     // being waited out inside the tool call.
-    const outcome = await deps.tasks.createTask(alias, input);
+    const outcome = await deps.tasks.createTask(deps.caller, alias, input);
     if (outcome.kind === "task") {
       return outcome.result as unknown as CallToolResult;
     }
-    return resultEnvelope(deps.handles, alias, outcome.result) as CallToolResult;
+    return resultEnvelope(deps.handles, deps.caller, alias, outcome.result) as CallToolResult;
   }
 
   const result = await deps.agents.sendMessage(alias, input);
@@ -308,9 +310,9 @@ async function sendMessage(
     // The client cannot hold an MCP task but can answer a question, so the
     // interruption becomes an elicitation the client fulfils and replays,
     // rather than an envelope the model has to notice on its own.
-    return deps.mrtr.ask(alias, result);
+    return deps.mrtr.ask(deps.caller, alias, result);
   }
-  return resultEnvelope(deps.handles, alias, result) as CallToolResult;
+  return resultEnvelope(deps.handles, deps.caller, alias, result) as CallToolResult;
 }
 
 /**
@@ -358,7 +360,7 @@ async function getTask(args: Record<string, unknown>, deps: ToolDeps): Promise<C
   const alias = String(args["agent"]);
   const handle = String(args["taskHandle"]);
   deps.cards.cardUrlOf(alias);
-  const record = deps.handles.tasks.resolve(handle);
+  const record = deps.handles.tasks.resolve(handle, deps.caller);
   assertSameAgent(alias, record.alias, handle);
   const historyLength = args["historyLength"];
   const task = await deps.agents.getTask(
@@ -367,18 +369,18 @@ async function getTask(args: Record<string, unknown>, deps: ToolDeps): Promise<C
     typeof historyLength === "number" ? historyLength : undefined,
   );
   deps.handles.tasks.markUpdated(handle);
-  return taskEnvelope(deps.handles, alias, task, { includeHistory: true }) as CallToolResult;
+  return taskEnvelope(deps.handles, deps.caller, alias, task, { includeHistory: true }) as CallToolResult;
 }
 
 async function cancelTask(args: Record<string, unknown>, deps: ToolDeps): Promise<CallToolResult> {
   const alias = String(args["agent"]);
   const handle = String(args["taskHandle"]);
   deps.cards.cardUrlOf(alias);
-  const record = deps.handles.tasks.resolve(handle);
+  const record = deps.handles.tasks.resolve(handle, deps.caller);
   assertSameAgent(alias, record.alias, handle);
   const task = await deps.agents.cancelTask(alias, record.a2aTaskId);
   deps.handles.tasks.markUpdated(handle);
-  return taskEnvelope(deps.handles, alias, task) as CallToolResult;
+  return taskEnvelope(deps.handles, deps.caller, alias, task) as CallToolResult;
 }
 
 /** Raised when a handle minted for one agent is replayed against another. */

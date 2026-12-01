@@ -193,15 +193,15 @@ describe("minting again for a key already held", () => {
     let now = 0;
     const ttlMs = 15 * 60_000;
     const handles = new BridgeHandles({ ttlMs, now: () => now });
-    const record = { alias: "hello", contextId: "ctx-456" };
-    const handle = handles.mintContext("hello", "ctx-456");
+    const record = { owner: "anonymous", alias: "hello", contextId: "ctx-456" };
+    const handle = handles.mintContext("anonymous", "hello", "ctx-456");
     for (let turn = 0; turn < 4; turn += 1) {
       now += 14 * 60_000;
-      expect(handles.resolveContext(handle)).toEqual(record);
-      expect(handles.mintContext("hello", "ctx-456")).toBe(handle);
+      expect(handles.resolveContext(handle, "anonymous")).toEqual(record);
+      expect(handles.mintContext("anonymous", "hello", "ctx-456")).toBe(handle);
     }
     expect(now).toBeGreaterThan(ttlMs);
     now += ttlMs + 1;
-    expect(() => handles.resolveContext(handle)).toThrow(HandleExpiredError);
+    expect(() => handles.resolveContext(handle, "anonymous")).toThrow(HandleExpiredError);
   });
 });

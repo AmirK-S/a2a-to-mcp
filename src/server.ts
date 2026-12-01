@@ -24,6 +24,7 @@ import { A2AClientPool } from "./a2a-client.js";
 import { A2A_VERSION, AgentCardResolver, DEFAULT_CARD_TTL_MS } from "./agent-card.js";
 import { DEFAULT_HANDLE_TTL_MS, DEFAULT_HOST, DEFAULT_PORT } from "./config.js";
 import { BridgeHandles } from "./envelope.js";
+import { callerOf } from "./handles.js";
 import { addressOf, createHttpServer, createRouter } from "./http.js";
 import { MrtrService, createBridgeRequestStateCodec } from "./mrtr.js";
 import {
@@ -97,7 +98,9 @@ export async function createBridge(options: BridgeOptions): Promise<Bridge> {
   const mrtr = new MrtrService({ handles, agents, requestState });
 
   const handler = createMcpHandler(
-    () => {
+    (context) => {
+      // Every handle this request mints or resolves belongs to its caller.
+      const caller = callerOf(context.requestInfo?.headers);
       const mcp = new McpServer(serverInfo, {
         instructions: buildInstructions(cards),
         cacheHints: { "tools/list": { ttlMs: TOOLS_LIST_TTL_MS, cacheScope: "private" } },
@@ -107,8 +110,8 @@ export async function createBridge(options: BridgeOptions): Promise<Bridge> {
         requestState: { verify: requestState.verify },
       });
       mcp.server.registerCapabilities({ extensions: { [TASKS_EXTENSION_ID]: {} } });
-      registerBridgeTools(mcp, { cards, agents, handles, tasks, mrtr });
-      registerTasksHandlers(mcp, tasks);
+      registerBridgeTools(mcp, { cards, agents, handles, tasks, mrtr, caller });
+      registerTasksHandlers(mcp, tasks, caller);
       return mcp;
     },
     { legacy: "stateless" },
@@ -181,7 +184,7 @@ export async function createBridge(options: BridgeOptions): Promise<Bridge> {
  * branch is what lets that interceptor be deleted the day the issue is fixed,
  * without turning every modern tasks/* into a refusal.
  */
-function registerTasksHandlers(mcp: McpServer, tasks: TasksService): void {
+function registerTasksHandlers(mcp: McpServer, tasks: TasksService, caller: string): void {
   const params = z.looseObject({ taskId: z.string().optional() });
   for (const method of TASKS_METHODS) {
     mcp.server.setRequestHandler(method, { params }, async (parsed, ctx) => {
@@ -189,7 +192,7 @@ function registerTasksHandlers(mcp: McpServer, tasks: TasksService): void {
       if (envelope === undefined) {
         return tasks.refuseOnLegacyRoute();
       }
-      return tasks.handle(method, parsed, readClientCapabilities(envelope));
+      return tasks.handle(method, parsed, readClientCapabilities(envelope), caller);
     });
   }
 }

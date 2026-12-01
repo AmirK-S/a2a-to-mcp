@@ -100,3 +100,19 @@ describe("Host header validation", () => {
     expectResult(await postModern(url, "server/discover"));
   });
 });
+
+describe("Origin header validation", () => {
+  const discover = (origin: string | undefined) =>
+    postModern(url, "server/discover", {}, { headers: { Origin: origin } });
+
+  it("refuses a foreign Origin with 403, even when the Host is loopback", async () => {
+    const response = await discover("http://evil.example.com");
+    expect(response.status).toBe(403);
+  });
+
+  it("accepts a loopback Origin and a request without Origin", async () => {
+    expect((await discover(`http://127.0.0.1:${port}`)).status).toBe(200);
+    expect((await discover("http://localhost")).status).toBe(200);
+    expect((await discover(undefined)).status).toBe(200);
+  });
+});

@@ -122,9 +122,9 @@ export class MrtrService {
    * asks for. A2A carries the question as free text with no schema, so the
    * schema is a single required string and the agent wording is the message.
    */
-  async ask(alias: string, task: Task): Promise<InputRequiredResult> {
-    this.#handles.mintContext(alias, task.contextId);
-    const taskHandle = this.#handles.tasks.mintFor(alias, task);
+  async ask(owner: string, alias: string, task: Task): Promise<InputRequiredResult> {
+    this.#handles.mintContext(owner, alias, task.contextId);
+    const taskHandle = this.#handles.tasks.mintFor(owner, alias, task);
     return inputRequired({
       inputRequests: {
         [ANSWER_KEY]: inputRequired.elicit({
@@ -153,6 +153,7 @@ export class MrtrService {
    * parked until its handle expires.
    */
   async resume(
+    owner: string,
     alias: string,
     state: RequestStatePayload,
     responses: Record<string, unknown> | undefined,
@@ -160,20 +161,22 @@ export class MrtrService {
     if (state.alias !== alias) {
       throw new WrongAgentStateError(alias, state.alias);
     }
-    const record = this.#handles.tasks.resolve(state.taskHandle);
+    // The state is signed by this bridge but readable and replayable by
+    // anyone who sees it, so the task it names is resolved for this caller.
+    const record = this.#handles.tasks.resolve(state.taskHandle, owner);
     const view = inputResponse(responses, ANSWER_KEY);
 
     if (view.kind === "elicit" && view.action !== "accept") {
       const canceled = await this.#agents.cancelTask(alias, record.a2aTaskId);
       this.#handles.tasks.markUpdated(state.taskHandle);
-      return taskEnvelope(this.#handles, alias, canceled) as CallToolResult;
+      return taskEnvelope(this.#handles, owner, alias, canceled) as CallToolResult;
     }
 
     const answer = view.kind === "elicit" ? readAnswer(view.content) : undefined;
     if (answer === undefined) {
       // The round came back with nothing usable on the key. Asking again is
       // truer than sending the agent an empty turn.
-      return this.ask(alias, record.snapshot);
+      return this.ask(owner, alias, record.snapshot);
     }
 
     const result = await this.#agents.sendMessage(alias, {
@@ -182,8 +185,8 @@ export class MrtrService {
       taskId: record.a2aTaskId,
     });
     if (isTask(result) && MrtrService.isWaitingForInput(result)) {
-      return this.ask(alias, result);
+      return this.ask(owner, alias, result);
     }
-    return resultEnvelope(this.#handles, alias, result) as CallToolResult;
+    return resultEnvelope(this.#handles, owner, alias, result) as CallToolResult;
   }
 }

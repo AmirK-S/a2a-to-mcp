@@ -18,9 +18,11 @@ import type { AddressInfo } from "node:net";
 import {
   hostHeaderValidationResponse,
   isLegacyRequest,
+  originValidationResponse,
   type McpHttpHandler,
 } from "@modelcontextprotocol/server";
 
+import { callerOf } from "./handles.js";
 import type { TasksService } from "./tasks/handlers.js";
 import { interceptTasksRequest } from "./tasks/intercept.js";
 
@@ -28,7 +30,7 @@ const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
 export interface RouterOptions {
   handler: McpHttpHandler;
-  /** Hostnames accepted in the Host header, without port (DNS rebinding protection). */
+  /** Hostnames accepted in the Host and Origin headers, without port (DNS rebinding protection). */
   allowedHosts: string[];
   tasks: TasksService;
   serverInfo: { name: string; version: string };
@@ -42,7 +44,9 @@ export interface BridgeRouter {
 export function createRouter(options: RouterOptions): BridgeRouter {
   return {
     async fetch(request: Request): Promise<Response> {
-      const rejected = hostHeaderValidationResponse(request, options.allowedHosts);
+      const rejected =
+        hostHeaderValidationResponse(request, options.allowedHosts) ??
+        originValidationResponse(request, options.allowedHosts);
       if (rejected !== undefined) {
         return rejected;
       }
@@ -60,6 +64,7 @@ export function createRouter(options: RouterOptions): BridgeRouter {
           body,
           serverInfo: options.serverInfo,
           tasks: options.tasks,
+          caller: callerOf(request.headers),
         });
         if (intercepted !== undefined) {
           return intercepted;

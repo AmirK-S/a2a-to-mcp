@@ -45,6 +45,8 @@ export interface InterceptContext {
   /** Server identity stamped on every answer this module writes. */
   serverInfo: { name: string; version: string };
   tasks: TasksService;
+  /** Who the request comes from (callerOf). */
+  caller: string;
 }
 
 interface JsonRpcRequestBody {
@@ -125,7 +127,7 @@ export async function interceptTasksRequest(
   }
 
   try {
-    const result = await context.tasks.handle(method, params, envelope.clientCapabilities);
+    const result = await context.tasks.handle(method, params, envelope.clientCapabilities, context.caller);
     return jsonResponse(200, {
       jsonrpc: "2.0",
       id,

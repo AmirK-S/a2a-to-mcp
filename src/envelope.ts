@@ -40,6 +40,8 @@ const ERROR_STATES: readonly TaskState[] = [
 
 /** What the bridge remembers behind a cx_ handle. */
 export interface ContextRecord {
+  /** The caller the handle was minted for (see callerOf). */
+  owner: string;
   alias: string;
   contextId: string;
 }
@@ -96,14 +98,18 @@ export class BridgeHandles {
     });
   }
 
-  /** Mints the handle of an A2A context, idempotently on alias and context id. */
-  mintContext(alias: string, contextId: string): string {
-    return this.#contexts.mintFor(`${alias}:${contextId}`, { alias, contextId });
+  /** Mints the handle of an A2A context, idempotently on owner, alias and context id. */
+  mintContext(owner: string, alias: string, contextId: string): string {
+    return this.#contexts.mintFor(`${owner}\n${alias}:${contextId}`, { owner, alias, contextId });
   }
 
-  /** Resolves a context handle. Throws UnknownHandleError or HandleExpiredError. */
-  resolveContext(handle: string): ContextRecord {
-    return this.#contexts.resolve(handle);
+  /**
+   * Resolves a context handle for a caller. Throws UnknownHandleError or
+   * HandleExpiredError; a handle minted for another caller is reported as
+   * unknown.
+   */
+  resolveContext(handle: string, owner: string): ContextRecord {
+    return this.#contexts.resolve(handle, (record) => record.owner === owner);
   }
 
   /** One sentence about retention, meant for a tool description. */
@@ -125,6 +131,7 @@ export function isTask(result: Message | Task): result is Task {
 /** Builds the tool result for a direct Message reply. */
 export function messageEnvelope(
   handles: BridgeHandles,
+  owner: string,
   alias: string,
   message: Message,
 ): EnvelopeResult {
@@ -132,7 +139,7 @@ export function messageEnvelope(
     content: messageToContent(message),
     structuredContent: {
       kind: "message",
-      contextHandle: handles.mintContext(alias, message.contextId),
+      contextHandle: handles.mintContext(owner, alias, message.contextId),
     },
   };
 }
@@ -150,6 +157,7 @@ export interface TaskEnvelopeOptions {
 /** Builds the tool result for a Task, whatever state it is in. */
 export function taskEnvelope(
   handles: BridgeHandles,
+  owner: string,
   alias: string,
   task: Task,
   options: TaskEnvelopeOptions = {},
@@ -173,8 +181,8 @@ export function taskEnvelope(
 
   const envelope: BridgeEnvelope = {
     kind: "task",
-    contextHandle: handles.mintContext(alias, task.contextId),
-    taskHandle: handles.tasks.mintFor(alias, task, isTerminalA2AState(state)),
+    contextHandle: handles.mintContext(owner, alias, task.contextId),
+    taskHandle: handles.tasks.mintFor(owner, alias, task, isTerminalA2AState(state)),
     a2aState: taskStateToJSON(state),
     status: mapping.status,
     ...(mapping.lossy && mapping.note !== undefined ? { note: mapping.note } : {}),
@@ -193,12 +201,13 @@ export function taskEnvelope(
 /** Builds the tool result for whichever arm SendMessage returned. */
 export function resultEnvelope(
   handles: BridgeHandles,
+  owner: string,
   alias: string,
   result: Message | Task,
 ): EnvelopeResult {
   return isTask(result)
-    ? taskEnvelope(handles, alias, result)
-    : messageEnvelope(handles, alias, result);
+    ? taskEnvelope(handles, owner, alias, result)
+    : messageEnvelope(handles, owner, alias, result);
 }
 
 /** Flattens the A2A history of a task into role and text turns. */
