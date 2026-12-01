@@ -5,20 +5,40 @@
  * Each case starts src/cli.ts in a child process through tsx, reads what it
  * prints, and talks to it over HTTP.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { postModern } from "../helpers/mcp-http.js";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
-const TSX = join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+// node runs src/cli.ts itself, through the tsx loader. The tsx launcher would
+// be a parent process: killing it leaves the bridge running, orphaned.
+const CLI_ARGV = ["--import", "tsx", "src/cli.ts"];
 const UNREACHABLE_CARD = "http://127.0.0.1:9/.well-known/agent-card.json";
 
 let workdir: string;
 let configPath: string;
+
+// Every bridge a test starts, so that a failing test cannot leave one running.
+const spawned = new Set<ChildProcess>();
+
+function launch(args: string[], extraEnv: Record<string, string | undefined>): ChildProcessWithoutNullStreams {
+  const child = spawn(process.execPath, [...CLI_ARGV, "--config", configPath, "--port", "0", ...args], {
+    cwd: ROOT,
+    env: env(extraEnv),
+  });
+  spawned.add(child);
+  child.once("close", () => spawned.delete(child));
+  return child;
+}
+
+afterEach(() => {
+  for (const child of spawned) child.kill("SIGKILL");
+  spawned.clear();
+});
 
 beforeAll(async () => {
   workdir = await mkdtemp(join(tmpdir(), "a2a-to-mcp-cli-"));
@@ -51,10 +71,7 @@ function env(extra: Record<string, string | undefined>): NodeJS.ProcessEnv {
 /** Starts the CLI and resolves once the block is printed. */
 function start(args: string[], extraEnv: Record<string, string | undefined> = {}): Promise<Started> {
   return new Promise((ok, ko) => {
-    const child = spawn(TSX, ["src/cli.ts", "--config", configPath, "--port", "0", ...args], {
-      cwd: ROOT,
-      env: env(extraEnv),
-    });
+    const child = launch(args, extraEnv);
     let out = "";
     let err = "";
     const timer = setTimeout(() => {
@@ -83,10 +100,7 @@ function start(args: string[], extraEnv: Record<string, string | undefined> = {}
 /** Runs the CLI expecting it to refuse to start. */
 function refuse(args: string[], extraEnv: Record<string, string | undefined> = {}): Promise<{ code: number | null; stderr: string }> {
   return new Promise((ok) => {
-    const child = spawn(TSX, ["src/cli.ts", "--config", configPath, "--port", "0", ...args], {
-      cwd: ROOT,
-      env: env(extraEnv),
-    });
+    const child = launch(args, extraEnv);
     let err = "";
     const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
     child.stderr.on("data", (chunk: Buffer) => (err += chunk.toString()));
