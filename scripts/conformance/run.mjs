@@ -327,11 +327,16 @@ async function main() {
       /\[fixture-agent\] listening on/,
     );
 
+    // --insecure-no-auth because the suite cannot send a header: 0.2.0-alpha.11
+    // has no option for it, and every request would be answered 401. The suite
+    // has no authorization or multi-client scenario, so nothing it checks
+    // depends on the token; the token gate is covered by
+    // test/integration/credential-gate.test.ts and test/integration/cli.test.ts.
     log(`starting the bridge on port ${bridgePort}`);
     bridge = await startService(
       "bridge",
       process.execPath,
-      ["dist/cli.js", "--config", configPath, "--port", String(bridgePort)],
+      ["dist/cli.js", "--config", configPath, "--port", String(bridgePort), "--insecure-no-auth"],
       /listening on/,
     );
 

@@ -3,31 +3,53 @@
  * Command line entry point.
  *
  *   a2a-to-mcp --config ./agents.json [--port 8931] [--host 127.0.0.1]
+ *              [--token <token>]... [--insecure-no-auth]
  *
  * The configuration file names the A2A agents to expose. On startup the
  * bridge prints its URL and the .mcp.json block to paste into a client, so
  * wiring it up is a copy and not a lookup in the README.
+ *
+ * Every request must carry a bearer token. Without --token or
+ * A2A_TO_MCP_TOKEN, one is generated at startup and printed in that block.
+ * --insecure-no-auth serves without a token, on a loopback host only.
  */
+import { randomBytes } from "node:crypto";
+
 import { ConfigError, loadConfig } from "./config.js";
-import { createBridge } from "./server.js";
+import { BEARER_TOKEN, createBridge } from "./server.js";
+
+/** Environment variable holding the token, preferred to --token, which shows in the process list. */
+const TOKEN_ENV = "A2A_TO_MCP_TOKEN";
 
 interface CliArguments {
   configPath: string;
   port: number | undefined;
   host: string | undefined;
+  tokens: string[];
+  insecureNoAuth: boolean;
 }
 
 const USAGE =
   "Usage: a2a-to-mcp --config <file> [--port <number>] [--host <address>]\n" +
+  "                  [--token <token>]... [--insecure-no-auth]\n" +
   "\n" +
-  "  --config  JSON file declaring the A2A agents to expose, by alias.\n" +
-  "  --port    TCP port to bind. Defaults to the config file, then to 8931.\n" +
-  "  --host    Address to bind. Defaults to the config file, then to 127.0.0.1.\n";
+  "  --config            JSON file declaring the A2A agents to expose, by alias.\n" +
+  "  --port              TCP port to bind. Defaults to the config file, then to 8931.\n" +
+  "  --host              Address to bind. Defaults to the config file, then to 127.0.0.1.\n" +
+  "  --token             Bearer token every request must carry. Repeat it to give each\n" +
+  `                      client its own. ${TOKEN_ENV} adds one and stays out of the\n` +
+  "                      process list. Without either, a token is generated at startup\n" +
+  "                      and printed in the .mcp.json block.\n" +
+  "  --insecure-no-auth  Serve without any token, loopback host only. Every process\n" +
+  "                      that reaches the port can use the bridge, and clients that\n" +
+  "                      send no Authorization header share their task handles.\n";
 
 export function parseArguments(argv: readonly string[]): CliArguments {
   let configPath: string | undefined;
   let port: number | undefined;
   let host: string | undefined;
+  const tokens: string[] = [];
+  let insecureNoAuth = false;
 
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
@@ -53,6 +75,13 @@ export function parseArguments(argv: readonly string[]): CliArguments {
         host = requireValue(argv, index, flag);
         index += 1;
         break;
+      case "--token":
+        tokens.push(requireValue(argv, index, flag));
+        index += 1;
+        break;
+      case "--insecure-no-auth":
+        insecureNoAuth = true;
+        break;
       case "--help":
       case "-h":
         process.stdout.write(USAGE);
@@ -66,7 +95,40 @@ export function parseArguments(argv: readonly string[]): CliArguments {
   if (configPath === undefined) {
     throw new Error(`--config is required.\n\n${USAGE}`);
   }
-  return { configPath, port, host };
+  return { configPath, port, host, tokens, insecureNoAuth };
+}
+
+/**
+ * The tokens the bridge requires: those given, or one generated. undefined
+ * only for --insecure-no-auth, which cannot be combined with a token.
+ */
+function resolveAuth(
+  args: CliArguments,
+  env: NodeJS.ProcessEnv,
+): { tokens: string[]; generated: boolean } | { tokens: undefined; generated: false } {
+  const fromEnv = env[TOKEN_ENV];
+  if (fromEnv !== undefined && fromEnv === "") {
+    throw new Error(`${TOKEN_ENV} is set but empty. Unset it to get a generated token, or give it a value.`);
+  }
+  const given = [...args.tokens, ...(fromEnv === undefined ? [] : [fromEnv])];
+  if (args.insecureNoAuth) {
+    if (given.length > 0) {
+      throw new Error(`--insecure-no-auth cannot be combined with --token or ${TOKEN_ENV}.`);
+    }
+    return { tokens: undefined, generated: false };
+  }
+  for (const token of args.tokens) {
+    if (!BEARER_TOKEN.test(token)) {
+      throw new Error(`--token ${JSON.stringify(token)} is not a usable bearer token (letters, digits and -._~+/= only).`);
+    }
+  }
+  if (fromEnv !== undefined && !BEARER_TOKEN.test(fromEnv)) {
+    throw new Error(`${TOKEN_ENV} is not a usable bearer token (letters, digits and -._~+/= only).`);
+  }
+  if (given.length > 0) {
+    return { tokens: given, generated: false };
+  }
+  return { tokens: [randomBytes(32).toString("hex")], generated: true };
 }
 
 function requireValue(argv: readonly string[], index: number, flag: string): string {
@@ -81,24 +143,35 @@ async function main(): Promise<void> {
   const args = parseArguments(process.argv.slice(2));
   const config = await loadConfig(args.configPath);
 
+  const auth = resolveAuth(args, process.env);
+
   const bridge = await createBridge({
     agents: config.agents,
     handleTtlMs: config.handleTtlMs,
     allowedHosts: config.allowedHosts,
+    ...(auth.tokens === undefined ? {} : { bearerTokens: auth.tokens }),
   });
   const address = await bridge.listen(args.port ?? config.port, args.host ?? config.host);
 
   const aliases = Object.keys(config.agents);
   process.stdout.write(`a2a-to-mcp listening on ${address.url}\n`);
   process.stdout.write(`agents: ${aliases.join(", ")}\n`);
+  if (auth.tokens === undefined) {
+    process.stderr.write(
+      "WARNING: started with --insecure-no-auth. Every process that can reach this port can use the bridge, " +
+        "and clients that send no Authorization header share their task and context handles.\n",
+    );
+  } else if (auth.generated) {
+    process.stdout.write(`token: generated for this run, set ${TOKEN_ENV} to keep one across restarts\n`);
+  } else {
+    process.stdout.write(`token: ${auth.tokens.length} given by --token or ${TOKEN_ENV}, not printed\n`);
+  }
   process.stdout.write("\nPaste this into .mcp.json:\n");
-  process.stdout.write(
-    `${JSON.stringify(
-      { mcpServers: { "a2a-to-mcp": { type: "http", url: address.url } } },
-      null,
-      2,
-    )}\n`,
-  );
+  const entry: Record<string, unknown> = { type: "http", url: address.url };
+  if (auth.tokens !== undefined) {
+    entry["headers"] = { Authorization: `Bearer ${auth.generated ? auth.tokens[0] : "<your token>"}` };
+  }
+  process.stdout.write(`${JSON.stringify({ mcpServers: { "a2a-to-mcp": entry } }, null, 2)}\n`);
 
   let stopping = false;
   const stop = (): void => {
