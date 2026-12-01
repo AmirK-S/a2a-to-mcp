@@ -12,6 +12,7 @@
  * never reads and never mints an Mcp-Session-Id, and the legacy route serves
  * the tasks methods with a refusal that needs no handshake.
  */
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -34,6 +35,12 @@ export interface RouterOptions {
   allowedHosts: string[];
   tasks: TasksService;
   serverInfo: { name: string; version: string };
+  /**
+   * Bearer tokens accepted from clients. When set, a request that does not
+   * carry `Authorization: Bearer <one of them>` is answered 401. Absent, no
+   * token is required.
+   */
+  bearerTokens?: string[] | undefined;
 }
 
 export interface BridgeRouter {
@@ -49,6 +56,10 @@ export function createRouter(options: RouterOptions): BridgeRouter {
         originValidationResponse(request, options.allowedHosts);
       if (rejected !== undefined) {
         return rejected;
+      }
+      const unauthorized = credentialRejection(request.headers, options.bearerTokens);
+      if (unauthorized !== undefined) {
+        return unauthorized;
       }
       const body =
         request.method === "GET" || request.method === "HEAD"
@@ -73,6 +84,51 @@ export function createRouter(options: RouterOptions): BridgeRouter {
       return options.handler.fetch(rebuild());
     },
   };
+}
+
+/**
+ * The 401 answer, or undefined when the request may go on. An Authorization
+ * header that carries no credential at all, empty or a scheme alone such as
+ * `Bearer` (what `Bearer ${TOKEN}` becomes when the variable is unset), is
+ * refused rather than hashed into an owner that every such client would
+ * share. With tokens configured, anything but `Bearer <one of them>` is
+ * refused; tokens are compared through their SHA-256 digests in constant time.
+ */
+function credentialRejection(headers: Headers, tokens: string[] | undefined): Response | undefined {
+  const credential = headers.get("authorization");
+  if (credential !== null && !/^\S+\s+\S/.test(credential)) {
+    return unauthorizedResponse(
+      "The Authorization header carries no credential. Send Authorization: Bearer <token>, or no Authorization header at all.",
+    );
+  }
+  if (tokens === undefined) {
+    return undefined;
+  }
+  const presented = credential === null ? null : /^Bearer\s+(\S+)$/i.exec(credential);
+  let known = false;
+  if (presented !== null) {
+    const digest = sha256(presented[1]!);
+    for (const token of tokens) {
+      known = timingSafeEqual(digest, sha256(token)) || known;
+    }
+  }
+  if (!known) {
+    return unauthorizedResponse(
+      "Missing or unknown bridge token. Send Authorization: Bearer <token>, as in the .mcp.json block the bridge prints on startup.",
+    );
+  }
+  return undefined;
+}
+
+function sha256(value: string): Buffer {
+  return createHash("sha256").update(value).digest();
+}
+
+function unauthorizedResponse(message: string): Response {
+  return Response.json(
+    { jsonrpc: "2.0", id: null, error: { code: -32000, message } },
+    { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="a2a-to-mcp"' } },
+  );
 }
 
 function rebuildRequest(original: Request, body: Buffer): Request {

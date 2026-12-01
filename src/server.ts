@@ -39,6 +39,9 @@ import { registerBridgeTools } from "./tools.js";
 /** Path the MCP endpoint is mounted at. */
 export const MCP_PATH = "/mcp";
 
+/** The token68 syntax of RFC 7235, what a bearer token may contain. */
+export const BEARER_TOKEN = /^[A-Za-z0-9._~+/-]+=*$/;
+
 /** Cache hint published for tools/list: the tool set only changes on restart. */
 const TOOLS_LIST_TTL_MS = 60_000;
 
@@ -58,6 +61,15 @@ export interface BridgeOptions {
    * the request (DNS rebinding protection).
    */
   allowedHosts?: string[];
+  /**
+   * Bearer tokens accepted from clients. When set, a request that does not
+   * carry `Authorization: Bearer <one of them>` is answered 401, after the
+   * Host and Origin checks; give each client its own token to keep their
+   * handles apart. Absent, no token is required: a library embedding then
+   * relies on what sits in front of it. The CLI always sets one, unless it
+   * is started with --insecure-no-auth. An empty list is refused.
+   */
+  bearerTokens?: string[];
 }
 
 export interface BridgeAddress {
@@ -80,6 +92,17 @@ export async function createBridge(options: BridgeOptions): Promise<Bridge> {
   const aliases = Object.keys(options.agents);
   if (aliases.length === 0) {
     throw new Error("A bridge needs at least one A2A agent. None was configured.");
+  }
+
+  if (options.bearerTokens !== undefined) {
+    if (options.bearerTokens.length === 0) {
+      throw new Error("bearerTokens is empty: pass at least one token, or leave the option out.");
+    }
+    for (const token of options.bearerTokens) {
+      if (!BEARER_TOKEN.test(token)) {
+        throw new Error(`bearerTokens: ${JSON.stringify(token)} is not a usable bearer token (letters, digits and -._~+/= only).`);
+      }
+    }
   }
 
   const handleTtlMs = options.handleTtlMs ?? DEFAULT_HANDLE_TTL_MS;
@@ -122,6 +145,7 @@ export async function createBridge(options: BridgeOptions): Promise<Bridge> {
     tasks,
     serverInfo,
     allowedHosts: [...localhostAllowedHostnames(), ...(options.allowedHosts ?? [])],
+    bearerTokens: options.bearerTokens,
   });
 
   let server: Server | undefined;
