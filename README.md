@@ -19,6 +19,8 @@ Node 20 or later. Apache-2.0.
 npm install -g a2a-to-mcp
 ```
 
+Then run `a2a-to-mcp --config agents.json` (see "Run it" below).
+
 Or run it from the repository:
 
 ```sh
@@ -40,7 +42,8 @@ Write `agents.json`, one alias per agent, by base URL or by card URL:
 Run it:
 
 ```sh
-node dist/cli.js --config agents.json
+a2a-to-mcp --config agents.json          # after npm install -g
+node dist/cli.js --config agents.json    # from a clone, after npm run build
 ```
 
 The bridge listens on `http://127.0.0.1:8931/mcp` and prints the `.mcp.json` block to paste into a client. Every request must carry `Authorization: Bearer <token>`, or it is answered 401. Without other instructions the bridge generates a token at startup and writes it in that block; a generated token changes at every start. To keep one, set it in `A2A_TO_MCP_TOKEN` (or pass `--token`, which shows in the process list). Only loopback hosts are accepted in the `Host` and `Origin` headers unless `allowedHosts` is set in the configuration. Read [Security](#security) before connecting more than one client.
@@ -71,6 +74,7 @@ Add to `.cursor/mcp.json`:
 {
   "mcpServers": {
     "a2a": {
+      "type": "http",
       "url": "http://localhost:8931/mcp",
       "headers": { "Authorization": "Bearer <token printed by the bridge>" }
     }
@@ -78,7 +82,7 @@ Add to `.cursor/mcp.json`:
 }
 ```
 
-Cursor speaks `2025-11-25` and is served through `initialize` on the same endpoint.
+Cursor speaks `2025-11-25` and is served through `initialize` on the same endpoint. Its `.cursor/mcp.json` needs `"type": "http"`, as measured in [`docs/USAGE-REEL.md`](docs/USAGE-REEL.md); this block, with `headers`, has not been run against Cursor with 0.2.0.
 
 ## Security
 
@@ -100,7 +104,7 @@ Not protected:
 - The A2A agent is a second door. The bridge calls it without any per-client identity, so whoever reaches the agent directly can list, read and cancel every task, those opened through the bridge included, unless the agent protects them itself. Keep the agent reachable by the bridge only.
 - A client whose `Authorization` value changes, a new token or the same token with another scheme casing, loses the handles it received under the old value.
 - `--insecure-no-auth` serves without any token and prints a warning. Clients that send no `Authorization` header are then indistinguishable and share their handles. It is refused on a host other than loopback, because there the `Host` check stops a browser, not a client that writes its own headers.
-- Embedded as a library, `createBridge` requires no token unless `bearerTokens` is passed.
+- Embedded as a library, `createBridge` requires no token unless `bearerTokens` is passed: without it, clients that send no `Authorization` header share their handles exactly as in 0.1.0.
 
 ## The four tools
 
@@ -116,6 +120,8 @@ Every tool takes the agent alias as its first argument when several agents are c
 ### Calling a tool on the wire
 
 The argument that carries the message is `text`. A complete `tools/call` on the `2026-07-28` route, as an MCP client sends it:
+
+`$A2A_TO_MCP_TOKEN` must hold the token the bridge expects. If the bridge generated its token, the variable is empty in your shell: export the token it printed (`export A2A_TO_MCP_TOKEN=<token>`), or start the bridge with `A2A_TO_MCP_TOKEN` set. Otherwise the bridge answers 401 with "carries no credential".
 
 ```sh
 curl -sS http://127.0.0.1:8931/mcp \
