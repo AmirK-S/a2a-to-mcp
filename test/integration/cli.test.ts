@@ -194,4 +194,12 @@ describe("--insecure-no-auth: the explicit opt-out", () => {
     const fromEnv = await refuse(["--insecure-no-auth"], { A2A_TO_MCP_TOKEN: "user-chosen-token-0123456789abcdef" });
     expect(fromEnv.code).toBe(1);
   });
+
+  it("A16: refuses a host other than loopback, where the Host check is no access control", async () => {
+    for (const host of ["0.0.0.0", "::", "192.168.1.10"]) {
+      const refused = await refuse(["--insecure-no-auth", "--host", host]);
+      expect(refused.code, host).toBe(1);
+      expect(refused.stderr, host).toMatch(/loopback/);
+    }
+  });
 });

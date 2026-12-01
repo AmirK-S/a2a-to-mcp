@@ -131,6 +131,10 @@ function resolveAuth(
   return { tokens: [randomBytes(32).toString("hex")], generated: true };
 }
 
+function isLoopback(host: string): boolean {
+  return host === "localhost" || host === "::1" || host === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
 function requireValue(argv: readonly string[], index: number, flag: string): string {
   const value = argv[index + 1];
   if (value === undefined || value.startsWith("-")) {
@@ -144,6 +148,15 @@ async function main(): Promise<void> {
   const config = await loadConfig(args.configPath);
 
   const auth = resolveAuth(args, process.env);
+  const host = args.host ?? config.host;
+  if (auth.tokens === undefined && !isLoopback(host)) {
+    // The Host check stops a browser, not a client that writes its own
+    // headers: off loopback, only a token keeps other machines out.
+    throw new Error(
+      `--insecure-no-auth is only allowed on a loopback host, not ${JSON.stringify(host)}. ` +
+        `Use --token or ${TOKEN_ENV} to listen on another address.`,
+    );
+  }
 
   const bridge = await createBridge({
     agents: config.agents,
@@ -151,7 +164,7 @@ async function main(): Promise<void> {
     allowedHosts: config.allowedHosts,
     ...(auth.tokens === undefined ? {} : { bearerTokens: auth.tokens }),
   });
-  const address = await bridge.listen(args.port ?? config.port, args.host ?? config.host);
+  const address = await bridge.listen(args.port ?? config.port, host);
 
   const aliases = Object.keys(config.agents);
   process.stdout.write(`a2a-to-mcp listening on ${address.url}\n`);
